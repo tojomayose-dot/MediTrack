@@ -1,15 +1,21 @@
 {
   "expo": {
-    "name": "cour_react_native",
-    "slug": "cour_react_native",
+    "name": "MediTrack",
+    "slug": "meditrack",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "scheme": "meditrack",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.meditrack.app"
     },
     "android": {
+      "package": "com.meditrack.app",
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -19,6 +25,26 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-sqlite",
+      [
+        "expo-notifications",
+        {
+          "color": "#0D9488",
+          "defaultChannel": "medications",
+          "enableRemoteNotifications": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "MediTrack accède à vos photos pour enregistrer vos ordonnances.",
+          "cameraPermission": "MediTrack utilise l'appareil photo pour photographier vos ordonnances.",
+          "microphonePermission": false
+        }
+      ],
+      "expo-font"
+    ]
   }
 }
