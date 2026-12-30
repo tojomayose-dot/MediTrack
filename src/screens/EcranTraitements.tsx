@@ -99,29 +99,28 @@ export function TreatmentsScreen() {
   };
 
   const handleDelete = (treatment: Treatment) => {
-    Alert.alert(
-      'Supprimer le traitement',
-      `Supprimer « ${treatment.name} » et tout son historique de prises ? Cette action est irréversible.`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Supprimer',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              try {
-                await cancelNotifications(treatment.notificationIds);
-                await deleteTreatment(treatment.id);
-                await load();
-              } catch (error) {
-                console.warn('[treatments] delete error', error);
-                Alert.alert('Erreur', 'Impossible de supprimer ce traitement.');
-              }
-            })();
-          },
-        },
-      ]
-    );
+    const message = `Supprimer « ${treatment.name} » de la liste ? Son historique de prises sera conservé.`;
+    const remove = async () => {
+      try {
+        await cancelNotifications(treatment.notificationIds);
+        await deleteTreatment(treatment.id);
+        await load();
+      } catch (error) {
+        console.warn('[treatments] delete error', error);
+        Alert.alert('Erreur', 'Impossible de supprimer ce traitement.');
+      }
+    };
+    if (Platform.OS === 'web') {
+      const browser = globalThis as typeof globalThis & {
+        confirm?: (message: string) => boolean;
+      };
+      if (browser.confirm?.(message)) void remove();
+      return;
+    }
+    Alert.alert('Supprimer le traitement', message, [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Supprimer', style: 'destructive', onPress: () => { void remove(); } },
+    ]);
   };
 
   if (loading) {

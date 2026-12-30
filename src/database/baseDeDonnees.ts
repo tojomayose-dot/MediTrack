@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 
 const DATABASE_NAME = 'meditrack.db';
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -91,7 +91,18 @@ export async function initDatabase(): Promise<void> {
     `);
   }
 
-  // Migrations futures : if (currentVersion === 1) { ... }
-
-  await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  // Version 2 : conserver les prises et figer leurs libellés.
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`
+      ALTER TABLE treatments ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE treatments ADD COLUMN history_from TEXT NOT NULL DEFAULT '';
+      ALTER TABLE intake_logs ADD COLUMN treatment_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE intake_logs ADD COLUMN dosage TEXT NOT NULL DEFAULT '';
+      UPDATE intake_logs SET
+        treatment_name = (SELECT name FROM treatments WHERE id = intake_logs.treatment_id),
+        dosage = (SELECT dosage FROM treatments WHERE id = intake_logs.treatment_id);
+      UPDATE treatments SET history_from = date('now', 'localtime');
+      PRAGMA user_version = 2;
+    `);
+  });
 }

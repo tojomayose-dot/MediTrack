@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -56,6 +56,7 @@ export function AppointmentsScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [editing, setEditing] = useState<Appointment | null>(null);
   const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
 
   const [doctorName, setDoctorName] = useState('');
   const [specialty, setSpecialty] = useState('');
@@ -150,11 +151,12 @@ export function AppointmentsScreen() {
   };
 
   const closeModal = () => {
-    if (saving) return;
+    if (saveLock.current) return;
     setModalVisible(false);
   };
 
   const handleSave = async () => {
+    if (saveLock.current) return;
     const nextErrors: Record<string, string> = {};
 
     const trimmedDoctor = doctorName.trim();
@@ -175,6 +177,7 @@ export function AppointmentsScreen() {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0 || !parsedDate || !parsedTime) return;
 
+    saveLock.current = true;
     setSaving(true);
     try {
       const input: AppointmentInput = {
@@ -196,8 +199,14 @@ export function AppointmentsScreen() {
         saved = await createAppointment(input);
       }
 
-      const notificationId = await scheduleAppointmentReminder(saved);
-      await setAppointmentNotificationId(saved.id, notificationId);
+      let notificationId: string | null = null;
+      try {
+        notificationId = await scheduleAppointmentReminder(saved);
+        await setAppointmentNotificationId(saved.id, notificationId);
+      } catch (notificationError) {
+        console.warn('[appointments] rappel non programmé', notificationError);
+        notificationId = null;
+      }
 
       setModalVisible(false);
       await load();
@@ -220,11 +229,26 @@ export function AppointmentsScreen() {
       console.warn('[appointments] save error', error);
       Alert.alert('Erreur', "Impossible d'enregistrer le rendez-vous.");
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = (appointment: Appointment) => {
+    if (Platform.OS === 'web') {
+      if (!window.confirm('Confirmer la suppression ?')) return;
+      void (async () => {
+        try {
+          await cancelAppointmentReminder(appointment.notificationId);
+          await deleteAppointment(appointment.id);
+          await load();
+        } catch (error) {
+          console.warn('Suppression impossible :', error);
+          window.alert('Impossible de supprimer cet élément.');
+        }
+      })();
+      return;
+    }
     Alert.alert(
       'Supprimer le rendez-vous',
       `Supprimer le rendez-vous avec ${appointment.doctorName} ?`,

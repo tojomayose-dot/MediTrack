@@ -17,7 +17,20 @@ function getPrescriptionsDirectory(): Directory {
  * et retourne l'URI locale définitive.
  */
 export async function savePrescriptionImage(sourceUri: string): Promise<string> {
-  if (Platform.OS === 'web') return sourceUri;
+  if (Platform.OS === 'web') {
+    const response = await fetch(sourceUri);
+    if (!response.ok) throw new Error('Impossible de lire l’image.');
+    const blob = await response.blob();
+    if (!blob.type.startsWith('image/') || blob.size === 0 || blob.size > 10 * 1024 * 1024) {
+      throw new Error('Choisissez une image valide de 10 Mo maximum.');
+    }
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Image illisible.'));
+      reader.onerror = () => reject(new Error('Image illisible.'));
+      reader.readAsDataURL(blob);
+    });
+  }
 
   const directory = getPrescriptionsDirectory();
   const source = new File(sourceUri);
@@ -40,6 +53,15 @@ export function deletePrescriptionImage(imageUri: string): void {
   }
 }
 
+function validatePickedImage(asset: ImagePicker.ImagePickerAsset): string {
+  if (!asset.uri || (asset.type && asset.type !== 'image') ||
+      (asset.mimeType && !asset.mimeType.startsWith('image/')) ||
+      (asset.fileSize !== undefined && (asset.fileSize === 0 || asset.fileSize > 10 * 1024 * 1024))) {
+    throw new Error('Choisissez une image valide de 10 Mo maximum.');
+  }
+  return asset.uri;
+}
+
 export type ImagePickSource = 'camera' | 'library';
 
 /**
@@ -50,6 +72,11 @@ export type ImagePickSource = 'camera' | 'library';
 export async function pickPrescriptionImage(
   source: ImagePickSource
 ): Promise<string | null> {
+  if (Platform.OS === 'web') {
+    const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: false, quality: 0.8 };
+    const result = source === 'camera' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+    return result.canceled || !result.assets[0] ? null : validatePickedImage(result.assets[0]);
+  }
   if (source === 'camera') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
@@ -63,7 +90,7 @@ export async function pickPrescriptionImage(
       quality: 0.8,
     });
     if (result.canceled || !result.assets[0]) return null;
-    return result.assets[0].uri;
+    return validatePickedImage(result.assets[0]);
   }
 
   const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -78,5 +105,5 @@ export async function pickPrescriptionImage(
     quality: 0.8,
   });
   if (result.canceled || !result.assets[0]) return null;
-  return result.assets[0].uri;
+  return validatePickedImage(result.assets[0]);
 }

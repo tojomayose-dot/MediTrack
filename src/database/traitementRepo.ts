@@ -1,5 +1,8 @@
+import { validateTreatment } from '../utils/validationFormulaires';
 import { getDatabase } from './baseDeDonnees';
 import type { Treatment, TreatmentInput } from '../types/modeles';
+import { todayKey } from '../utils/utilitairesDate';
+import { enregistrerPrisesPassees } from './historiquePrises';
 
 interface TreatmentRow {
   id: number;
@@ -11,6 +14,7 @@ interface TreatmentRow {
   active: number;
   notification_ids: string;
   created_at: string;
+  history_from: string;
 }
 
 function parseNotificationIds(raw: string | null): string[] {
@@ -38,6 +42,7 @@ function mapTreatment(row: TreatmentRow, times: string[]): Treatment {
     times,
     notificationIds: parseNotificationIds(row.notification_ids),
     createdAt: row.created_at,
+    historyFrom: row.history_from,
   };
 }
 
@@ -62,7 +67,7 @@ async function loadAllTimes(): Promise<Map<number, string[]>> {
 export async function getAllTreatments(): Promise<Treatment[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<TreatmentRow>(
-    'SELECT * FROM treatments ORDER BY active DESC, name COLLATE NOCASE ASC'
+    'SELECT * FROM treatments WHERE deleted = 0 ORDER BY active DESC, name COLLATE NOCASE ASC'
   );
   const timesMap = await loadAllTimes();
   return rows.map((row) => mapTreatment(row, timesMap.get(row.id) ?? []));
@@ -71,7 +76,7 @@ export async function getAllTreatments(): Promise<Treatment[]> {
 export async function getTreatmentById(id: number): Promise<Treatment | null> {
   const db = await getDatabase();
   const row = await db.getFirstAsync<TreatmentRow>(
-    'SELECT * FROM treatments WHERE id = ?',
+    'SELECT * FROM treatments WHERE id = ? AND deleted = 0',
     [id]
   );
   if (!row) return null;
@@ -97,6 +102,7 @@ export async function getTreatmentsForDate(date: string): Promise<Treatment[]> {
 }
 
 export async function createTreatment(input: TreatmentInput): Promise<Treatment> {
+  validateTreatment(input);
   const db = await getDatabase();
   const times = sanitizeTimes(input.times);
   const createdAt = new Date().toISOString();
@@ -106,8 +112,8 @@ export async function createTreatment(input: TreatmentInput): Promise<Treatment>
   await db.withTransactionAsync(async () => {
     const result = await db.runAsync(
       `INSERT INTO treatments
-        (name, dosage, instructions, start_date, end_date, active, notification_ids, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        (name, dosage, instructions, start_date, end_date, active, notification_ids, created_at, history_from)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.name.trim(),
         input.dosage.trim(),
@@ -117,6 +123,7 @@ export async function createTreatment(input: TreatmentInput): Promise<Treatment>
         active ? 1 : 0,
         '[]',
         createdAt,
+        todayKey(),
       ]
     );
     insertedId = result.lastInsertRowId;
@@ -137,17 +144,26 @@ export async function updateTreatment(
   id: number,
   input: TreatmentInput
 ): Promise<Treatment | null> {
+  validateTreatment(input);
   const db = await getDatabase();
   const existing = await getTreatmentById(id);
   if (!existing) return null;
 
   const times = sanitizeTimes(input.times);
   const active = input.active ?? existing.active;
+  const changed = existing.name !== input.name.trim() ||
+    existing.dosage !== input.dosage.trim() ||
+    existing.startDate !== input.startDate ||
+    existing.endDate !== (input.endDate || null) ||
+    existing.active !== active ||
+    JSON.stringify(existing.times) !== JSON.stringify(times);
+  const today = todayKey();
 
   await db.withTransactionAsync(async () => {
+    if (changed) await enregistrerPrisesPassees(db, existing, today);
     await db.runAsync(
       `UPDATE treatments
-       SET name = ?, dosage = ?, instructions = ?, start_date = ?, end_date = ?, active = ?
+       SET name = ?, dosage = ?, instructions = ?, start_date = ?, end_date = ?, active = ?, history_from = ?
        WHERE id = ?`,
       [
         input.name.trim(),
@@ -156,6 +172,7 @@ export async function updateTreatment(
         input.startDate,
         input.endDate || null,
         active ? 1 : 0,
+        changed ? today : existing.historyFrom,
         id,
       ]
     );
@@ -173,7 +190,14 @@ export async function updateTreatment(
 
 export async function setTreatmentActive(id: number, active: boolean): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync('UPDATE treatments SET active = ? WHERE id = ?', [active ? 1 : 0, id]);
+  const existing = await getTreatmentById(id);
+  if (!existing || existing.active === active) return;
+  const today = todayKey();
+  await db.withTransactionAsync(async () => {
+    await enregistrerPrisesPassees(db, existing, today);
+    await db.runAsync('UPDATE treatments SET active = ?, history_from = ? WHERE id = ?',
+      [active ? 1 : 0, today, id]);
+  });
 }
 
 export async function setTreatmentNotificationIds(
@@ -189,5 +213,13 @@ export async function setTreatmentNotificationIds(
 
 export async function deleteTreatment(id: number): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync('DELETE FROM treatments WHERE id = ?', [id]);
+  const existing = await getTreatmentById(id);
+  if (!existing) return;
+  const today = todayKey();
+  await db.withTransactionAsync(async () => {
+    await enregistrerPrisesPassees(db, existing, today);
+    await db.runAsync(
+      'UPDATE treatments SET deleted = 1, active = 0 WHERE id = ?', [id]
+    );
+  });
 }

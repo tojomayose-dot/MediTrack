@@ -1,3 +1,4 @@
+import { validatePrescription } from '../utils/validationFormulaires';
 import { getDatabase } from './baseDeDonnees';
 import type { Prescription, PrescriptionInput } from '../types/modeles';
 
@@ -42,6 +43,7 @@ export async function getPrescriptionById(id: number): Promise<Prescription | nu
 }
 
 export async function createPrescription(input: PrescriptionInput): Promise<Prescription> {
+  validatePrescription(input);
   const db = await getDatabase();
   const createdAt = new Date().toISOString();
   const result = await db.runAsync(
@@ -65,6 +67,7 @@ export async function updatePrescription(
   id: number,
   input: PrescriptionInput
 ): Promise<Prescription | null> {
+  validatePrescription(input);
   const db = await getDatabase();
   const result = await db.runAsync(
     `UPDATE prescriptions

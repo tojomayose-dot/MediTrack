@@ -3,7 +3,14 @@ import { AndroidImportance, IosAuthorizationStatus } from 'expo-notifications';
 import { Platform } from 'react-native';
 import { colors } from '../constants/theme';
 import type { Appointment, Treatment } from '../types/modeles';
-import { combineDateAndTime, formatDateMedium, todayKey } from '../utils/utilitairesDate';
+import {
+  combineDateAndTime,
+  formatDateMedium,
+  todayKey,
+  isValidTime,
+} from '../utils/utilitairesDate';
+
+import { calculerRappels } from '../utils/planificationRappels';
 
 export const MEDICATION_CHANNEL_ID = 'medications';
 
@@ -94,54 +101,125 @@ export async function cancelNotifications(identifiers: string[]): Promise<void> 
  * Annule les rappels existants d'un traitement puis programme un rappel
  * quotidien pour chacun de ses horaires. Retourne les nouveaux identifiants.
  */
-export async function scheduleTreatmentReminders(treatment: Treatment): Promise<string[]> {
+/**
+ * Annule les anciens rappels et programme les nouveaux
+ * en tenant compte de la période du traitement.
+ */
+export async function scheduleTreatmentReminders(
+  treatment: Treatment
+): Promise<string[]> {
   if (Platform.OS === 'web') return [];
 
+  // Annulation des anciennes notifications.
   await cancelNotifications(treatment.notificationIds);
 
   if (!treatment.active) return [];
-  if (treatment.endDate && treatment.endDate < todayKey()) return [];
 
-  const granted = await requestNotificationPermissions();
-  if (!granted) return [];
+  const today = todayKey();
 
-  try {
-    await ensureAndroidChannel();
-  } catch (error) {
-    console.warn('[notifications] Erreur de canal :', error);
+  if (treatment.endDate && treatment.endDate < today) {
+    return [];
   }
 
-  const identifiers: string[] = [];
-  for (const time of treatment.times) {
-    const [hour, minute] = time.split(':').map(Number);
-    if (!Number.isFinite(hour) || !Number.isFinite(minute)) continue;
+  const times = [...new Set(treatment.times)]
+    .filter(isValidTime)
+    .sort();
 
-    const body = treatment.dosage
-      ? `Il est l'heure de prendre ${treatment.name} (${treatment.dosage}).`
-      : `Il est l'heure de prendre ${treatment.name}.`;
+  if (times.length === 0) return [];
+
+  const granted = await requestNotificationPermissions();
+
+  if (!granted) return [];
+
+  await ensureAndroidChannel();
+
+  const identifiers: string[] = [];
+
+  const body = treatment.dosage
+    ? `Il est l'heure de prendre ${treatment.name} (${treatment.dosage}).`
+    : `Il est l'heure de prendre ${treatment.name}.`;
+
+  // Traitement permanent ayant déjà commencé.
+  const useDailyReminder =
+    !treatment.endDate &&
+    treatment.startDate <= today;
+
+  // Traitement permanent : rappels quotidiens.
+  if (useDailyReminder) {
+    for (const time of times) {
+      const [hour, minute] = time.split(':').map(Number);
+
+      try {
+        const identifier =
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: 'Rappel de prise',
+              body,
+              sound: 'default',
+              data: {
+                type: 'treatment',
+                treatmentId: treatment.id,
+                scheduledTime: time,
+              },
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DAILY,
+              hour,
+              minute,
+              channelId: MEDICATION_CHANNEL_ID,
+            },
+          });
+
+        identifiers.push(identifier);
+      } catch (error) {
+        console.warn(
+          '[notifications] Rappel quotidien impossible :',
+          error
+        );
+      }
+    }
+
+    return identifiers;
+  }
+
+  // Traitement temporaire ou commençant dans le futur.
+  const reminders = calculerRappels(
+    treatment,
+    new Date(),
+    30
+  );
+
+  for (const reminder of reminders) {
+    if (reminder.date.getTime() <= Date.now()) {
+      continue;
+    }
 
     try {
-      const identifier = await Notifications.scheduleNotificationAsync({
-        content: {
-          title: 'Rappel de prise',
-          body,
-          sound: 'default',
-          data: {
-            type: 'treatment',
-            treatmentId: treatment.id,
-            scheduledTime: time,
+      const identifier =
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Rappel de prise',
+            body,
+            sound: 'default',
+            data: {
+              type: 'treatment',
+              treatmentId: treatment.id,
+              scheduledTime: reminder.time,
+            },
           },
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DAILY,
-          hour,
-          minute,
-          channelId: MEDICATION_CHANNEL_ID,
-        },
-      });
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: reminder.date,
+            channelId: MEDICATION_CHANNEL_ID,
+          },
+        });
+
       identifiers.push(identifier);
     } catch (error) {
-      console.warn('[notifications] Programmation traitement impossible :', error);
+      console.warn(
+        '[notifications] Rappel daté impossible :',
+        error
+      );
     }
   }
 

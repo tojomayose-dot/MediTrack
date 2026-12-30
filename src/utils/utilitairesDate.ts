@@ -89,7 +89,7 @@ export function isValidTime(time: string): boolean {
 export function normalizeTime(input: string): string | null {
   const cleaned = input.trim().toLowerCase().replace(/h/g, ':').replace(/\./g, ':');
   if (!cleaned) return null;
-  const match = /^(\d{1,2})(?::?(\d{1,2}))?$/.exec(cleaned);
+  const match = /^(\d{1,2})(?::(\d{1,2})?)?$/.exec(cleaned) ?? /^(\d{1,2})(\d{2})$/.exec(cleaned);
   if (!match) return null;
   const hours = Number(match[1]);
   const minutes = match[2] !== undefined ? Number(match[2]) : 0;

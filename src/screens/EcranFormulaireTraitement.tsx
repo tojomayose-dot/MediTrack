@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -45,6 +45,7 @@ export function TreatmentFormScreen({ navigation, route }: TreatmentFormScreenPr
 
   const [loading, setLoading] = useState(isEditing);
   const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
   const [existing, setExisting] = useState<Treatment | null>(null);
 
   const [name, setName] = useState('');
@@ -136,6 +137,11 @@ export function TreatmentFormScreen({ navigation, route }: TreatmentFormScreenPr
   };
 
   const handleSave = async () => {
+    if (saveLock.current) return;
+    if (isEditing && !existing) {
+      Alert.alert('Erreur', 'Le traitement doit être chargé avant toute modification.');
+      return;
+    }
     const nextErrors: Record<string, string> = {};
 
     const trimmedName = name.trim();
@@ -154,7 +160,7 @@ export function TreatmentFormScreen({ navigation, route }: TreatmentFormScreenPr
       if (!endDate) {
         nextErrors.endDate = 'Date invalide. Format attendu : JJ/MM/AAAA.';
       } else if (startDate && endDate < startDate) {
-        nextErrors.endDate = 'La date de fin doit être postérieure à la date de début.';
+        nextErrors.endDate = 'La date de fin ne peut pas précéder la date de début.';
       }
     }
 
@@ -163,7 +169,9 @@ export function TreatmentFormScreen({ navigation, route }: TreatmentFormScreenPr
       const normalized = normalizeTime(timeInput);
       if (!normalized) {
         nextErrors.time = 'Format attendu : HH:MM (ex. 08:30).';
-      } else if (!finalTimes.includes(normalized)) {
+      } else if (finalTimes.includes(normalized)) {
+        nextErrors.time = 'Cet horaire est déjà ajouté.';
+      } else {
         finalTimes = [...finalTimes, normalized].sort();
       }
     }
@@ -174,6 +182,7 @@ export function TreatmentFormScreen({ navigation, route }: TreatmentFormScreenPr
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0 || !startDate) return;
 
+    saveLock.current = true;
     setSaving(true);
     try {
       const input: TreatmentInput = {
@@ -191,8 +200,14 @@ export function TreatmentFormScreen({ navigation, route }: TreatmentFormScreenPr
         : await createTreatment(input);
       if (!saved) throw new Error('Traitement introuvable');
 
-      const notificationIds = await scheduleTreatmentReminders(saved);
-      await setTreatmentNotificationIds(saved.id, notificationIds);
+      let notificationIds: string[] = [];
+      try {
+        notificationIds = await scheduleTreatmentReminders(saved);
+        await setTreatmentNotificationIds(saved.id, notificationIds);
+      } catch (notificationError) {
+        console.warn('[treatment form] rappel non programmé', notificationError);
+        notificationIds = [];
+      }
 
       const isInRange = !saved.endDate || saved.endDate >= todayKey();
       if (
@@ -215,6 +230,7 @@ export function TreatmentFormScreen({ navigation, route }: TreatmentFormScreenPr
       console.warn('[treatment form] save error', error);
       Alert.alert('Erreur', "Impossible d'enregistrer le traitement.");
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   };
@@ -369,8 +385,8 @@ export function TreatmentFormScreen({ navigation, route }: TreatmentFormScreenPr
         <View style={styles.infoBox}>
           <Ionicons name="notifications-outline" size={20} color={colors.primaryDark} />
           <Text style={styles.infoText}>
-            Un rappel quotidien est programmé automatiquement à chaque horaire. Vous recevrez
-            une notification même lorsque l&apos;application est fermée.
+            Les rappels dépendent des dates du traitement et des autorisations de votre appareil.
+            Les notifications natives restent à valider ; elles ne sont pas disponibles sur le web.
           </Text>
         </View>
 

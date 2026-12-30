@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -96,7 +96,9 @@ export function PrescriptionsScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [editing, setEditing] = useState<Prescription | null>(null);
   const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
   const [busyImage, setBusyImage] = useState(false);
+  const imageLock = useRef(false);
 
   const [title, setTitle] = useState('Ordonnance');
   const [doctorName, setDoctorName] = useState('');
@@ -167,7 +169,7 @@ export function PrescriptionsScreen() {
   };
 
   const closeModal = () => {
-    if (saving || busyImage) return;
+    if (saveLock.current || imageLock.current) return;
     if (pendingSavedUri) {
       deletePrescriptionImage(pendingSavedUri);
       setPendingSavedUri(null);
@@ -176,7 +178,8 @@ export function PrescriptionsScreen() {
   };
 
   const handlePickImage = async (source: ImagePickSource) => {
-    if (busyImage || saving) return;
+    if (imageLock.current || saveLock.current) return;
+    imageLock.current = true;
     setBusyImage(true);
     try {
       const pickedUri = await pickPrescriptionImage(source);
@@ -195,11 +198,13 @@ export function PrescriptionsScreen() {
         error instanceof Error ? error.message : "Impossible de récupérer l'image."
       );
     } finally {
+      imageLock.current = false;
       setBusyImage(false);
     }
   };
 
   const handleSave = async () => {
+    if (saveLock.current || imageLock.current) return;
     const nextErrors: Record<string, string> = {};
 
     const trimmedTitle = title.trim();
@@ -222,6 +227,7 @@ export function PrescriptionsScreen() {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0 || !imageUri) return;
 
+    saveLock.current = true;
     setSaving(true);
     try {
       const input: PrescriptionInput = {
@@ -249,11 +255,26 @@ export function PrescriptionsScreen() {
       console.warn('[prescriptions] save error', error);
       Alert.alert('Erreur', "Impossible d'enregistrer l'ordonnance.");
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = (prescription: Prescription) => {
+    if (Platform.OS === 'web') {
+      if (!window.confirm('Confirmer la suppression ?')) return;
+      void (async () => {
+        try {
+          await deletePrescription(prescription.id);
+          deletePrescriptionImage(prescription.imageUri);
+          await load();
+        } catch (error) {
+          console.warn('Suppression impossible :', error);
+          window.alert('Impossible de supprimer cet élément.');
+        }
+      })();
+      return;
+    }
     Alert.alert(
       "Supprimer l'ordonnance",
       `Supprimer « ${prescription.title} » ? L'image sera également supprimée de l'appareil.`,

@@ -1,3 +1,4 @@
+import { validateAppointment } from '../utils/validationFormulaires';
 import { getDatabase } from './baseDeDonnees';
 import type { Appointment, AppointmentInput } from '../types/modeles';
 import { nowTimeKey, todayKey } from '../utils/utilitairesDate';
@@ -63,6 +64,7 @@ export async function getUpcomingAppointments(limit = 3): Promise<Appointment[]>
 }
 
 export async function createAppointment(input: AppointmentInput): Promise<Appointment> {
+  validateAppointment(input);
   const db = await getDatabase();
   const createdAt = new Date().toISOString();
   const result = await db.runAsync(
@@ -89,6 +91,7 @@ export async function updateAppointment(
   id: number,
   input: AppointmentInput
 ): Promise<Appointment | null> {
+  validateAppointment(input);
   const db = await getDatabase();
   const result = await db.runAsync(
     `UPDATE appointments

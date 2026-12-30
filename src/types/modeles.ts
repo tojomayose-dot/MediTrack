@@ -16,6 +16,8 @@ export interface Treatment {
   /** Identifiants des notifications locales programmées */
   notificationIds: string[];
   createdAt: string;
+  /** Premier jour suivi avec la configuration actuelle. */
+  historyFrom: string;
 }
 
 export interface TreatmentInput {
